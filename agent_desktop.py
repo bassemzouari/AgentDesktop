@@ -11,7 +11,7 @@ import sys
 import time
 import uuid
 
-__version__ = "0.1.0rc1"
+__version__ = "0.1.0"
 
 def positive_timeout(value):
     try:
@@ -29,6 +29,9 @@ def resolve_executable(value):
     program = os.path.abspath(program)
     if os.path.splitext(program)[1].lower() != ".exe":
         raise ValueError("start an .exe directly; batch files, scripts and shell links are unsupported")
+    # Reject known packaged-app aliases. This is not a security boundary.
+    if getattr(os.lstat(program),"st_reparse_tag",0)==0x8000001B:
+        raise ValueError("packaged-app execution aliases are unsupported")
     return program
 
 class STARTUPINFO(C.Structure):
@@ -62,6 +65,14 @@ class EXTENDED_LIMITS(C.Structure):
                 ("ProcessMemoryLimit", C.c_size_t), ("JobMemoryLimit", C.c_size_t),
                 ("PeakProcessMemoryUsed", C.c_size_t), ("PeakJobMemoryUsed", C.c_size_t)]
 
+class BASIC_ACCOUNTING(C.Structure):
+    _fields_ = [
+        ("TotalUserTime", C.c_int64), ("TotalKernelTime", C.c_int64),
+        ("ThisPeriodTotalUserTime", C.c_int64), ("ThisPeriodTotalKernelTime", C.c_int64),
+        ("TotalPageFaultCount", W.DWORD), ("TotalProcesses", W.DWORD),
+        ("ActiveProcesses", W.DWORD), ("TotalTerminatedProcesses", W.DWORD),
+    ]
+
 INVALID_HANDLE = C.c_void_p(-1).value
 
 class Windows:
@@ -81,6 +92,8 @@ class Windows:
             (u,"GetUserObjectInformationW",W.BOOL,[W.HANDLE,C.c_int,p,W.DWORD,C.POINTER(W.DWORD)]),
             (k,"CreateJobObjectW",W.HANDLE,[p,W.LPCWSTR]),
             (k,"SetInformationJobObject",W.BOOL,[W.HANDLE,C.c_int,p,W.DWORD]),
+            (k,"QueryInformationJobObject",W.BOOL,[W.HANDLE,C.c_int,p,W.DWORD,C.POINTER(W.DWORD)]),
+            (k,"TerminateJobObject",W.BOOL,[W.HANDLE,W.UINT]),
             (k,"CloseHandle",W.BOOL,[W.HANDLE]),
             (k,"GetCurrentProcess",W.HANDLE,[]),
             (k,"GetStdHandle",W.HANDLE,[W.DWORD]),
@@ -149,6 +162,22 @@ def std_handle(api, stack, index, source=None):
     stack.callback(api.CloseHandle,duplicate.value)
     return duplicate.value
 
+def active_processes(api, job):
+    accounting=BASIC_ACCOUNTING()
+    check(api.QueryInformationJobObject(job,1,C.byref(accounting),C.sizeof(accounting),None),"QueryInformationJobObject")
+    return accounting.ActiveProcesses
+
+def finish_job(api, job, exit_code, cleanup_timeout=5.0):
+    # This job is private and created by this invocation. Never target a PID.
+    if active_processes(api,job):
+        check(api.TerminateJobObject(job,exit_code & 0xFFFFFFFF),"TerminateJobObject")
+    deadline=time.monotonic()+cleanup_timeout
+    while active_processes(api,job):
+        if time.monotonic()>=deadline:
+            raise OSError("owned job cleanup could not be confirmed")
+        time.sleep(.025)
+    return exit_code
+
 def run(argv, native, timeout, log=None):
     if os.name!="nt":
         raise ValueError("AgentDesktop requires Windows 10/11 or Windows Server 2016+")
@@ -197,24 +226,37 @@ def run(argv, native, timeout, log=None):
             check(api.CreateProcessW(program,command,None,None,True,0x4|0x08000000|0x80000,None,None,C.byref(startup.StartupInfo),C.byref(process)),"CreateProcessW")
             resources.callback(api.CloseHandle,process.hProcess)
             resources.callback(api.CloseHandle,process.hThread)
-        if api.ResumeThread(process.hThread)==0xFFFFFFFF:
-            check(False,"ResumeThread")
-        deadline=None if timeout is None else time.monotonic()+timeout
-        while True:
-            remaining=200 if deadline is None else math.ceil(max(0,min(.2,deadline-time.monotonic()))*1000)
-            result=api.WaitForSingleObject(process.hProcess,remaining)
-            if result==0:
-                code=W.DWORD()
-                check(api.GetExitCodeProcess(process.hProcess,C.byref(code)),"GetExitCodeProcess")
-                return C.c_int32(code.value).value
-            if result!=0x102:
-                check(False,"WaitForSingleObject")
-            if deadline is not None and time.monotonic()>=deadline:
-                print("agent-desktop: deadline expired; closing owned job",file=sys.stderr)
-                return 124
+        try:
+            if api.ResumeThread(process.hThread)==0xFFFFFFFF:
+                check(False,"ResumeThread")
+            deadline=None if timeout is None else time.monotonic()+timeout
+            while True:
+                remaining=200 if deadline is None else math.ceil(max(0,min(.2,deadline-time.monotonic()))*1000)
+                result=api.WaitForSingleObject(process.hProcess,remaining)
+                if result==0:
+                    code=W.DWORD()
+                    check(api.GetExitCodeProcess(process.hProcess,C.byref(code)),"GetExitCodeProcess")
+                    status=C.c_int32(code.value).value
+                    break
+                if result!=0x102:
+                    check(False,"WaitForSingleObject")
+                if deadline is not None and time.monotonic()>=deadline:
+                    print("agent-desktop: deadline expired; terminating owned job",file=sys.stderr)
+                    status=124
+                    break
+        except KeyboardInterrupt:
+            status=130
+        except Exception:
+            # Preserve the initial failure; job-close remains the OS fallback.
+            try:
+                finish_job(api,job,2)
+            except Exception as cleanup_error:
+                print(f"agent-desktop: cleanup: {cleanup_error}",file=sys.stderr)
+            raise
+        return finish_job(api,job,status)
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(description=__doc__,epilog="Not a security sandbox. Run only trusted, task-owned executables. Native mode shares the host clipboard.")
+    parser=argparse.ArgumentParser(allow_abbrev=False,description=__doc__,epilog="Not a security sandbox. Run only trusted, task-owned executables. Native mode shares the host clipboard.")
     parser.add_argument("--version",action="version",version=__version__)
     parser.add_argument("--native",action="store_true",help="private desktop in WinSta0; shares host clipboard")
     parser.add_argument("--timeout",type=positive_timeout,help="stop the job after positive finite seconds")
@@ -226,7 +268,7 @@ def main(argv=None):
     if not command:parser.error("no executable given")
     try:
         return run(command,options.native,options.timeout,options.log)
-    except (OSError,ValueError) as error:
+    except Exception as error:
         print(f"agent-desktop: {error}",file=sys.stderr)
         return 2
     except KeyboardInterrupt:
