@@ -109,6 +109,10 @@ def edge(executable, profile, page_url, seconds):
 
 
 def clipboard(text):
+    if where()["station"].casefold() == "winsta0":
+        # Never write the interactive (user's) clipboard, even after a launcher regression.
+        emit(event="error", error="refusing clipboard write on WinSta0", **where())
+        return 3
     k.GlobalAlloc.restype = C.c_void_p
     k.GlobalAlloc.argtypes = [W.UINT, C.c_size_t]
     k.GlobalLock.restype = C.c_void_p

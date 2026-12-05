@@ -5,7 +5,7 @@
 Initial experimental release; runtime source unchanged from 0.1.0rc2 apart from the version.
 
 - Add an opt-in runtime qualification suite (`AGENTDESKTOP_INTEGRATION=1`, optional `AGENTDESKTOP_EDGE=1`) with task-owned fixtures: station/desktop placement, host-desktop non-interference, native desktop destruction, process-tree cleanup on root exit, timeout and abrupt launcher termination, default-mode clipboard separation, concurrency and headed Edge with a disposable profile.
-- Document that `IsWindowVisible` is false for all windows in default mode, and that `msedge.exe` is a bootstrap program that needs a controller root.
+- Document that `IsWindowVisible` is false for all windows in default mode, and that `msedge.exe` can behave as a bootstrap program (installation-dependent), so browsers need a controller root.
 
 ## 0.1.0rc2 (unreleased)
 
