@@ -35,7 +35,9 @@ class CliTests(unittest.TestCase):
     def test_no_option_abbreviation(self):
         for option in ("--nat","--tim=1","--lo=unused"):
             with self.subTest(option=option):
-                self.assertEqual(call(option).returncode,2)
+                result = call(option)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("unrecognized arguments: " + option, result.stderr)
 
     def test_invalid_timeouts(self):
         for value in ("0", "-1", "nan", "inf", "-inf", "abc"):

@@ -41,7 +41,7 @@ Use absolute paths to trusted executables in automation (replace the example pat
 | Option | Meaning |
 | --- | --- |
 | `--native` | Use a new desktop in the interactive window station (WinSta0); the host clipboard is shared. |
-| `--timeout SECONDS` | Positive finite timeout, measured after child resume. |
+| `--timeout SECONDS` | Positive finite timeout, measured after child resume; the cleanup confirmation can add up to five seconds. |
 | `--log PATH` | Create a new combined output file; refuse to overwrite; stdin is NUL. |
 | `--version` | Print the candidate version. |
 | `--help` | Show CLI usage. |
@@ -59,11 +59,11 @@ The candidate uses creation-time job assignment and a kill-on-close Job Object, 
 
 AgentDesktop is **not a security sandbox**. A child runs with the caller's account and access rights. It can access files, the network, other processes and other desktop objects if Windows permits it. Use only trusted executables and task-owned application profiles. Do not use it as an access-control boundary.
 
-- No screenshots, accessibility tree, click automation or physical input injection are implemented. Run a compatible automation controller as the launched executable; its task-owned application children can then use its desktop. Cross-station GUI access is not a supported interface.
+- No screenshots, accessibility tree, click automation or physical input injection are implemented. Run a compatible automation controller as the launched executable; its compatible task-owned children normally inherit its desktop; that behavior is not yet qualified for the revised launcher. Cross-station GUI access is not a supported interface.
 - Shell activation, packaged apps, existing single-instance applications, external brokers, crash reporters, system dialogs and child processes that request new consoles can create visible UI or side effects outside the launcher-controlled process tree. Do not use this utility where such effects are unacceptable. These cases are not qualified; no crash-reporting or desktop security settings are changed.
 - Direct console handles are deliberately refused in this candidate; use `--log` or redirect all standard streams. No fallback to a visible console.
 - Windows lock, sleep, hibernation, extended workloads, nested restricted jobs and broad framework compatibility remain unqualified. Sleep suspends execution.
-- The lifetime of the job is tied to the initial executable, not to the last descendant. When that executable exits, or on timeout or interruption, the launcher requests termination of remaining members of its own job and checks job accounting. Bootstrap programs that exit before their workers finish are not supported. Abrupt launcher termination relies on kill-on-close, without synchronous confirmation. A zero accounting count is not an application-level graceful shutdown, proof of all external side effects ending, or a transaction rollback.
+- The lifetime of the job is tied to the initial executable, not to the last descendant. When that executable exits, or on timeout or interruption, the launcher requests termination of remaining members of its own job and checks job accounting. Bootstrap programs that exit before their workers finish are not supported. Abrupt launcher termination, interruption during setup, or another interruption during cleanup relies on kill-on-close without synchronous confirmation. The returned status describes the initial executable, not the success of its descendants; forced termination may use that same status, even zero. A zero accounting count is not an application-level graceful shutdown, proof of all external side effects ending, or a transaction rollback.
 - The launcher is a single-process CLI, not a thread-safe library or a persistent service.
 
 ## Related projects
@@ -78,6 +78,6 @@ Win32 references: [window stations](https://learn.microsoft.com/en-us/windows/wi
 python -B -m unittest discover -s tests -v
 ```
 
-The current suite covers CLI and redirected-I/O smoke checks and mocked job-accounting and executable-validation unit tests. It is not a complete desktop acceptance suite. See RELEASE-CHECKLIST.md for the release gate. No third-party automation binaries, personal profiles or workstation evidence are included.
+The current Windows suite covers CLI and redirected-I/O smoke checks, static 64-bit Win32 structure layout assertions, and mocked job-accounting and executable-validation unit tests. It is not a complete desktop acceptance suite. See RELEASE-CHECKLIST.md for the release gate. No third-party automation binaries, personal profiles or workstation evidence are included.
 
 License: MIT.

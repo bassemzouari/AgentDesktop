@@ -1,5 +1,6 @@
 """Unit tests for the owned-job completion policy using synthetic API results."""
 import ctypes as C
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -7,6 +8,15 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import agent_desktop as launcher
+
+@unittest.skipUnless(os.name == "nt" and C.sizeof(C.c_void_p) == 8,
+                     "64-bit Windows ABI")
+class AbiTests(unittest.TestCase):
+    def test_win32_job_layouts(self):
+        self.assertEqual(C.sizeof(launcher.BASIC_ACCOUNTING), 48)
+        self.assertEqual(launcher.BASIC_ACCOUNTING.ActiveProcesses.offset, 40)
+        self.assertEqual(C.sizeof(launcher.EXTENDED_LIMITS), 144)
+
 
 class CompletionTests(unittest.TestCase):
     def test_completed_job_needs_no_termination(self):
