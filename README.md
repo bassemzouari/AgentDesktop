@@ -4,7 +4,7 @@ Launch trusted, compatible Windows executables on a private graphical desktop fo
 
 AgentDesktop is a small, tool-independent Python command-line launcher. It uses Win32 window stations, desktop objects and Job Objects rather than a VM, Remote Desktop session or GUI interaction engine. It has no third-party Python runtime dependencies.
 
-**Status:** experimental release candidate. The original local launcher was tested on Windows 11; this revised implementation requires its own lifecycle, graphical and clipboard qualification before release.
+**Status:** experimental initial release (0.1.0). Qualified on Windows 11 (build 26300) with 64-bit Python 3.12 by the opt-in integration suite described under Tests; other Windows versions and broad application compatibility are not qualified.
 
 ## Requirements
 
@@ -53,7 +53,9 @@ The launcher normally propagates the child exit code; launcher errors return 2, 
 - **Default:** a unique desktop in a noninteractive window station named by Windows for the logon session. Its clipboard is separate from the interactive station's clipboard, but concurrent runs can share a noninteractive window station and its clipboard. This is not per-run clipboard isolation.
 - **Native:** a unique desktop in WinSta0 for compatible native GUI automation. Native mode shares the interactive clipboard. Do not copy, cut or paste if preserving the user's clipboard is required.
 
-The candidate uses creation-time job assignment and a kill-on-close Job Object, and explicitly lists inherited standard handles. It does not intentionally fall back to the visible desktop after a launch error. The graphical behavior of the original implementation is not proof of the revised implementation's compatibility.
+The launcher uses creation-time job assignment and a kill-on-close Job Object, and explicitly lists inherited standard handles. It does not intentionally fall back to the visible desktop after a launch error.
+
+In default mode, windows are created and rendered (Edge reports `document.visibilityState` as `visible`), but `IsWindowVisible` returns false for every window because the desktop root window of a noninteractive station is never visible. Tools that filter windows by that flag may skip them; native mode reports normal visibility.
 
 ## Scope and limitations
 
@@ -62,8 +64,8 @@ AgentDesktop is **not a security sandbox**. A child runs with the caller's accou
 - No screenshots, accessibility tree, click automation or physical input injection are implemented. Run a compatible automation controller as the launched executable; its compatible task-owned children normally inherit its desktop; that behavior is not yet qualified for the revised launcher. Cross-station GUI access is not a supported interface.
 - Shell activation, packaged apps, existing single-instance applications, external brokers, crash reporters, system dialogs and child processes that request new consoles can create visible UI or side effects outside the launcher-controlled process tree. Do not use this utility where such effects are unacceptable. These cases are not qualified; no crash-reporting or desktop security settings are changed.
 - Direct console handles are deliberately refused in this candidate; use `--log` or redirect all standard streams. No fallback to a visible console.
-- Windows lock, sleep, hibernation, extended workloads, nested restricted jobs and broad framework compatibility remain unqualified. Sleep suspends execution.
-- The lifetime of the job is tied to the initial executable, not to the last descendant. When that executable exits, or on timeout or interruption, the launcher requests termination of remaining members of its own job and checks job accounting. Bootstrap programs that exit before their workers finish are not supported. Abrupt launcher termination, interruption during setup, or another interruption during cleanup relies on kill-on-close without synchronous confirmation. The returned status describes the initial executable, not the success of its descendants; forced termination may use that same status, even zero. A zero accounting count is not an application-level graceful shutdown, proof of all external side effects ending, or a transaction rollback.
+- Windows lock, sleep, hibernation, Ctrl+C delivery, extended workloads, nested restricted jobs and broad framework compatibility remain unqualified. Sleep suspends execution.
+- The lifetime of the job is tied to the initial executable, not to the last descendant. When that executable exits, or on timeout or interruption, the launcher requests termination of remaining members of its own job and checks job accounting. Bootstrap programs that exit before their workers finish are not supported. For example, `msedge.exe` (observed with Edge 158) starts a separate browser process and exits at once, so a direct launch returns 0 and the browser is terminated with it. Launch a controller instead, such as a script that starts the browser and drives it over CDP; the integration suite does this. Abrupt launcher termination, interruption during setup, or another interruption during cleanup relies on kill-on-close without synchronous confirmation. The returned status describes the initial executable, not the success of its descendants; forced termination may use that same status, even zero. A zero accounting count is not an application-level graceful shutdown, proof of all external side effects ending, or a transaction rollback.
 - The launcher is a single-process CLI, not a thread-safe library or a persistent service.
 
 ## Related projects
@@ -78,6 +80,15 @@ Win32 references: [window stations](https://learn.microsoft.com/en-us/windows/wi
 python -B -m unittest discover -s tests -v
 ```
 
-The current Windows suite covers CLI and redirected-I/O smoke checks, static 64-bit Win32 structure layout assertions, and mocked job-accounting and executable-validation unit tests. It is not a complete desktop acceptance suite. See RELEASE-CHECKLIST.md for the release gate. No third-party automation binaries, personal profiles or workstation evidence are included.
+The default suite (also run in CI) covers CLI and redirected-I/O smoke checks, static 64-bit Win32 structure layout assertions, and mocked job-accounting and executable-validation unit tests.
+
+The runtime qualification suite is opt-in because it creates desktops and processes in the signed-in session. Run it from a session where you are signed in:
+
+```powershell
+$env:AGENTDESKTOP_INTEGRATION = "1"; $env:AGENTDESKTOP_EDGE = "1"
+python -B -m unittest discover -s tests -v
+```
+
+It launches only task-owned fixtures (and, with `AGENTDESKTOP_EDGE`, Edge with a temporary profile) and checks: exit status, window station and desktop in both modes, windows that never appear on or take focus from the user's desktop, destruction of the native desktop, process-tree cleanup on root exit, timeout and abrupt launcher termination, default-mode clipboard separation (by change counter only; the user's clipboard is never read), five concurrent runs, and headed Edge rendering and cleanup. Nothing is shown on screen. It is evidence for the tested machine, not a compatibility guarantee. See RELEASE-CHECKLIST.md for the release gate. No third-party automation binaries, personal profiles or workstation evidence are included.
 
 License: MIT.

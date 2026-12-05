@@ -22,7 +22,7 @@ class CliTests(unittest.TestCase):
     def test_version(self):
         result = call("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout.strip(), "0.1.0rc2")
+        self.assertEqual(result.stdout.strip(), "0.1.0")
 
     def test_help(self):
         result = call("--help")

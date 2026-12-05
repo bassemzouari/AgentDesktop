@@ -11,7 +11,7 @@ import sys
 import time
 import uuid
 
-__version__ = "0.1.0rc2"
+__version__ = "0.1.0"
 
 def positive_timeout(value):
     try:
