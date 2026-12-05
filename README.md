@@ -1,6 +1,6 @@
 # AgentDesktop
 
-Run trusted Windows executables on a private graphical desktop without switching your visible workspace.
+Launch trusted, compatible Windows executables on a private graphical desktop for development and testing. Brokered, packaged, or system-spawned UI can still appear on the interactive desktop.
 
 AgentDesktop is a small, tool-independent Python command-line launcher. It uses Win32 window stations, desktop objects and Job Objects rather than a VM, Remote Desktop session or GUI interaction engine. It has no third-party Python runtime dependencies.
 
@@ -9,7 +9,7 @@ AgentDesktop is a small, tool-independent Python command-line launcher. It uses 
 ## Requirements
 
 - 64-bit Python (3.12 is the initial tested interpreter).
-- Windows 10/11 or Windows Server with the required Win32 process-creation APIs. Windows 11 is the initial test platform; other versions are not yet qualified.
+- Windows 10/11 or Windows Server 2016+ with the required Win32 process-creation APIs. Windows 11 is the initial test platform; other versions are not yet qualified.
 - A session with permission to create the requested desktop and process. No service, additional sign-in or elevation is requested by the launcher.
 
 ## Usage
@@ -19,7 +19,7 @@ Download or clone this repository. Invoke the script directly; installation is u
 From an ordinary terminal, use a fresh log file. The child receives EOF on stdin and stdout/stderr go to the log:
 
 ```powershell
-python agent_desktop.py --log run.log --timeout 120 -- python.exe -c "print('hello')"
+python agent_desktop.py --log run.log --timeout 120 -- "C:\Path\To\Python\python.exe" -c "print('hello')"
 ```
 
 With a parent process that supplies redirected pipes or files, omit `--log` to inherit those streams. Example:
@@ -36,7 +36,7 @@ result = subprocess.run(
 print(result.returncode, result.stdout)
 ```
 
-Use absolute paths to trusted executables in automation. The launcher accepts direct .exe targets, including interpreter executables; batch files, shell links and protocol activation are outside its supported contract.
+Use absolute paths to trusted executables in automation (replace the example path with your interpreter path). Bare names use Python's Windows executable search, which may include the current directory; the child receives the resolved absolute path as argv[0]. The launcher accepts direct .exe targets, including interpreter executables; batch files, shell links, known packaged-app execution aliases and protocol activation are outside its supported contract.
 
 | Option | Meaning |
 | --- | --- |
@@ -46,24 +46,24 @@ Use absolute paths to trusted executables in automation. The launcher accepts di
 | `--version` | Print the candidate version. |
 | `--help` | Show CLI usage. |
 
-The launcher normally propagates the child exit code; launcher errors return 2, timeout returns 124, and Ctrl+C returns 130. A child can itself return one of these values, so the exit code alone does not distinguish all causes. Diagnostic messages are sent to stderr.
+The launcher normally propagates the child exit code; launcher errors return 2, timeout returns 124, and Ctrl+C returns 130. A child can itself return one of these values, so the exit code alone does not distinguish all causes. Diagnostic messages are sent to stderr. If the launcher cannot confirm that job accounting reaches zero active processes within five seconds after requesting cleanup, it reports an error (exit 2) rather than successful cleanup. An output log may remain if launch fails before the child starts; a retry must use a new path.
 
 ## Execution modes
 
 - **Default:** a unique desktop in a noninteractive window station named by Windows for the logon session. Its clipboard is separate from the interactive station's clipboard, but concurrent runs can share a noninteractive window station and its clipboard. This is not per-run clipboard isolation.
 - **Native:** a unique desktop in WinSta0 for compatible native GUI automation. Native mode shares the interactive clipboard. Do not copy, cut or paste if preserving the user's clipboard is required.
 
-The candidate uses creation-time job assignment and a kill-on-close Job Object, and explicitly lists inherited standard handles. It does not silently fall back to the visible desktop. The graphical behavior of the original implementation is not proof of the revised implementation's compatibility.
+The candidate uses creation-time job assignment and a kill-on-close Job Object, and explicitly lists inherited standard handles. It does not intentionally fall back to the visible desktop after a launch error. The graphical behavior of the original implementation is not proof of the revised implementation's compatibility.
 
 ## Scope and limitations
 
 AgentDesktop is **not a security sandbox**. A child runs with the caller's account and access rights. It can access files, the network, other processes and other desktop objects if Windows permits it. Use only trusted executables and task-owned application profiles. Do not use it as an access-control boundary.
 
-- No screenshots, accessibility tree, click automation or physical input injection are implemented. Use an appropriate external automation tool for compatible apps.
-- Shell activation, packaged apps, existing single-instance applications, and external brokers can create windows or side effects outside the launcher-controlled process tree. They are not supported as isolation guarantees.
+- No screenshots, accessibility tree, click automation or physical input injection are implemented. Run a compatible automation controller as the launched executable; its task-owned application children can then use its desktop. Cross-station GUI access is not a supported interface.
+- Shell activation, packaged apps, existing single-instance applications, external brokers, crash reporters, system dialogs and child processes that request new consoles can create visible UI or side effects outside the launcher-controlled process tree. Do not use this utility where such effects are unacceptable. These cases are not qualified; no crash-reporting or desktop security settings are changed.
 - Direct console handles are deliberately refused in this candidate; use `--log` or redirect all standard streams. No fallback to a visible console.
 - Windows lock, sleep, hibernation, extended workloads, nested restricted jobs and broad framework compatibility remain unqualified. Sleep suspends execution.
-- A kill-on-close job requests termination when its last handle closes; it is not application-level graceful shutdown or a transaction rollback.
+- The lifetime of the job is tied to the initial executable, not to the last descendant. When that executable exits, or on timeout or interruption, the launcher requests termination of remaining members of its own job and checks job accounting. Bootstrap programs that exit before their workers finish are not supported. Abrupt launcher termination relies on kill-on-close, without synchronous confirmation. A zero accounting count is not an application-level graceful shutdown, proof of all external side effects ending, or a transaction rollback.
 - The launcher is a single-process CLI, not a thread-safe library or a persistent service.
 
 ## Related projects
@@ -78,6 +78,6 @@ Win32 references: [window stations](https://learn.microsoft.com/en-us/windows/wi
 python -B -m unittest discover -s tests -v
 ```
 
-The current suite is a CLI and basic redirected-I/O smoke suite, not a complete desktop acceptance suite. See RELEASE-CHECKLIST.md for the release gate. No third-party automation binaries, personal profiles or workstation evidence are included.
+The current suite covers CLI and redirected-I/O smoke checks and mocked job-accounting and executable-validation unit tests. It is not a complete desktop acceptance suite. See RELEASE-CHECKLIST.md for the release gate. No third-party automation binaries, personal profiles or workstation evidence are included.
 
 License: MIT.

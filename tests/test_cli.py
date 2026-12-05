@@ -22,7 +22,7 @@ class CliTests(unittest.TestCase):
     def test_version(self):
         result = call("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout.strip(), "0.1.0rc1")
+        self.assertEqual(result.stdout.strip(), "0.1.0rc2")
 
     def test_help(self):
         result = call("--help")
@@ -31,6 +31,11 @@ class CliTests(unittest.TestCase):
 
     def test_missing_command(self):
         self.assertEqual(call().returncode, 2)
+
+    def test_no_option_abbreviation(self):
+        for option in ("--nat","--tim=1","--lo=unused"):
+            with self.subTest(option=option):
+                self.assertEqual(call(option).returncode,2)
 
     def test_invalid_timeouts(self):
         for value in ("0", "-1", "nan", "inf", "-inf", "abc"):
